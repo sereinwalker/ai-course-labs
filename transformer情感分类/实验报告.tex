@@ -1,0 +1,775 @@
+% !TEX program = xelatex
+\documentclass[12pt,a4paper]{ctexart}
+
+% ====== 页面设置 ======
+\usepackage[top=2.5cm, bottom=2.5cm, left=3cm, right=3cm]{geometry}
+\setlength{\parindent}{2em}
+
+% ====== 浮动体控制 ======
+\usepackage[section]{placeins}
+
+% ====== 数学公式 ======
+\usepackage{amsmath, amssymb, amsthm}
+
+% ====== 表格 ======
+\usepackage{booktabs, multirow, makecell, tabularx}
+\usepackage{threeparttable}
+\renewcommand{\arraystretch}{1.3}
+\newcolumntype{Y}{>{\centering\arraybackslash}X}
+
+% ====== 代码 ======
+\usepackage{listings}
+\usepackage{xcolor}
+\lstset{
+    basicstyle=\small\ttfamily,
+    keywordstyle=\color{blue!70!black},
+    commentstyle=\color{green!40!black},
+    stringstyle=\color{red!70!black},
+    numbers=left,
+    numberstyle=\tiny\color{gray},
+    frame=single,
+    framesep=5pt,
+    breaklines=true,
+    backgroundcolor=\color{gray!5},
+    rulecolor=\color{gray!40},
+    tabsize=4,
+}
+
+% ====== 图片与交叉引用 ======
+\usepackage{graphicx}
+\usepackage{caption}
+\captionsetup{labelsep=space, font=small, skip=6pt}
+
+% ====== 超链接 ======
+\usepackage{hyperref}
+\hypersetup{
+    colorlinks=true,
+    linkcolor=blue!60!black,
+    citecolor=green!50!black,
+    urlcolor=blue!60!black,
+}
+
+% ====== 页眉页脚 ======
+\usepackage{fancyhdr}
+\setlength{\headheight}{14pt}
+\pagestyle{fancy}
+\fancyhf{}
+\fancyhead[C]{\small\leftmark}
+\fancyfoot[C]{\thepage}
+\renewcommand{\headrulewidth}{0.4pt}
+
+% ====== 旋转表格 ======
+\usepackage{pdflscape}
+
+% ====== 自定义命令 ======
+\DeclareRobustCommand{\code}[1]{\texttt{#1}}
+\newcommand{\modelname}[1]{\textbf{#1}}
+\newcommand{\metric}[1]{\boldsymbol{#1}}
+\newcommand{\bigstarfilled}{\ensuremath{\bigstar}}
+\newcommand{\whitestar}{\ensuremath{\star}}
+
+\begin{document}
+
+% ====== 封面/标题页 ======
+\begin{titlepage}
+    \begin{center}
+        \vspace*{4cm}
+        {\LARGE\bfseries 综合实验报告}
+
+        \vspace{1.5cm}
+        {\Huge\bfseries 基于Transformer的情感\\分析实验}
+
+        \vspace{3cm}
+        \begin{tabular}{rl}
+            \textbf{姓\phantom{空}名}： & 陈熙         \\
+            \textbf{学\phantom{空}号}： & PB24331924 \\
+        \end{tabular}
+
+        \vfill
+        {\large \today}
+    \end{center}
+\end{titlepage}
+
+% ====== 目录 ======
+\tableofcontents
+\newpage
+
+% ================================================================
+%  一、实验目的
+% ================================================================
+\section{实验目的}
+
+\begin{enumerate}
+    \item 掌握深度学习的基本步骤：网络定义流程、损失函数作用、优化算法作用
+    \item 理解模型评估与改进：超参数调节、模型微调、可视化分析方法
+    \item 掌握基于 Transformer 的情感分析设计流程：句子向量生成、文本预处理、词嵌入维度影响
+\end{enumerate}
+
+% ================================================================
+%  二、实验环境
+% ================================================================
+\section{实验环境}
+
+\begin{table}[!htbp]
+    \centering
+    \begin{tabular}{ll}
+        \toprule
+        项目     & 配置                                                 \\
+        \midrule
+        硬件     & NVIDIA GPU (CUDA)                                  \\
+        框架     & PyTorch + HuggingFace Transformers                 \\
+        数据集    & IMDB 影评 (25{,}000 训练 + 25{,}000 测试)                \\
+        分词器    & BERT-base-uncased (WordPiece, 词汇表 30{,}522)        \\
+        最大序列长度 & 256 tokens                                         \\
+        优化器    & AdamW (weight\_decay 基线 0.01, Optuna 搜索 1e-5~1e-1) \\
+        学习率调度器 & Linear Warmup (10\% steps)                         \\
+        混合精度   & AMP (GradScaler)                                   \\
+        梯度累积   & 1 step                                             \\
+        \bottomrule
+    \end{tabular}
+    \caption{实验环境与工具配置}
+    \label{tab:env}
+\end{table}
+
+% ================================================================
+%  三、数据处理与模型实现
+% ================================================================
+\section{数据处理与模型实现}
+
+\subsection{文本预处理流程}
+
+\begin{enumerate}
+    \item \textbf{加载数据}：使用 pandas 读取 parquet 格式的 IMDB 数据集，提取 \code{text} 和 \code{label} 列
+    \item \textbf{文本清洗}（\code{clean\_text}）：
+          \begin{itemize}
+              \item 去除 HTML 标签（如 \code{<br />}）
+              \item 将连续空白符（换行、制表符）归一化为单个空格
+              \item 去除首尾空格
+          \end{itemize}
+    \item \textbf{Tokenize}：使用 BERT-base-uncased 分词器进行 WordPiece 分词，\code{max\_length=256} 截断，\code{padding=True} 补齐至统一长度（截断后最长 256，补齐为其固定值），返回 PyTorch 张量
+    \item \textbf{构建 DataLoader}：将 \code{input\_ids}、\code{attention\_mask}、\code{labels} 封装为 \code{TensorDataset}，按 batch 组织
+\end{enumerate}
+
+\subsection{基于源码的实现流程与数据结构}
+
+\sloppy 本实验的端到端流程在源文件 \code{nlp\_code.py} 中以函数/类的方式组织：\code{prepare\_data} 负责数据读取与 tokenization，\code{TransformerSentenceEncoder} 负责句子向量编码与分类头，\code{train\_model} 实现训练循环（含早停与断点续练），\code{eval\_model} 在提取句子向量后使用 \code{sklearn.LogisticRegression} 完成最终二分类。
+
+实现过程中涉及的“数据结构”要点如下（均可在源码中直接对应到变量/返回值）：
+\begin{sloppypar}
+    \begin{itemize}
+        \item \textbf{路径与配置}：使用 \code{pathlib.Path} 管理目录（如 \code{DATA\_DIR}、\code{TOKENIZER\_DIR}），并用 \code{list[dict]} 维护对比实验配置（\code{COMPARISON\_CONFIGS}）。
+        \item \textbf{表格数据}：使用 \code{pandas.DataFrame} 承载 parquet 读取结果，随后通过 \code{to\_list()/tolist()} 将 \code{text}、\code{label} 转为 Python \code{list[str]} 与 \code{list[int]} 以便清洗与张量化。
+        \item \textbf{清洗与正则}：\code{clean\_text} 以 \code{list[str]} 为输入/输出，内部用正则表达式（\code{re.sub}）去标签与归一化空白。
+        \item \textbf{Tokenize 输出}：分词器返回的是类字典结构（可用键访问）并包含 \code{input\_ids}、\code{attention\_mask} 等张量字段；随后将其与标签张量组合。
+        \item \textbf{缓存与数据装载}：用全局字典 \code{\_tokenized\_data: dict} 缓存 tokenized 结果，字典值为三元组 \code{(input\_ids, attention\_mask, labels)}；再用 \code{TensorDataset} 与 \code{DataLoader} 组织成可迭代 batch。
+        \item \textbf{张量与索引切分}：训练/验证划分使用 \code{torch.randperm} 生成索引张量，再用张量索引（如 \code{train\_ids[train\_idx]}）切片得到子集。
+        \item \textbf{模型参数与缓冲区}：模型以 \code{nn.Module} 组合子模块（Embedding/Encoder/Linear 等）；位置编码通过 \code{register\_buffer("pe", ...)} 保存为 buffer（不参与梯度，但随设备迁移）。
+        \item \textbf{训练状态与断点}：训练损失曲线用 \code{list[float]}（\code{loss\_history}、\code{val\_loss\_history}）累计；断点元信息用 \code{dict} 汇总（epoch、优化器/调度器状态、早停计数、结构超参等）并 \code{torch.save}；权重用 \code{safetensors} 保存为 \code{state\_dict}。
+        \item \textbf{评估阶段的特征汇聚}：特征提取时先用 \code{list[Tensor]} 逐 batch \code{append}，再用 \code{torch.cat} 拼接成完整矩阵并转为 \code{numpy.ndarray}；混淆矩阵最终用 \code{tolist()} 转为嵌套列表用于记录与可视化。
+        \item \textbf{结果缓存}：对比实验的重复运行规避通过 JSON 文件实现，加载后得到 Python \code{dict}（配置签名 \code{MD5} \(\to\) 结果）。
+    \end{itemize}
+\end{sloppypar}
+
+\subsection{模型结构（TransformerSentenceEncoder）}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{模型组件说明}
+    \label{tab:model-arch}
+    \begin{tabularx}{\textwidth}{l X}
+        \toprule
+        组件              & 说明                                                                                        \\
+        \midrule
+        Embedding 层     & 词嵌入 \code{nn.Embedding(vocab\_size $\to$ embed\_dim)}，缩放 $\sqrt{d_{\text{model}}}$        \\
+        位置编码            & Sinusoidal Positional Encoding（固定频率，不参与训练）                                                \\
+        Transformer 编码器 & \code{nn.TransformerEncoder}，含多头自注意力 + FFN，batch\_first                                   \\
+        句子向量            & 取 \code{[CLS]} token 的输出，经 \code{Linear(embed\_dim $\to$ output\_dim)} + LayerNorm + tanh \\
+        分类器             & \code{Linear(output\_dim $\to$ 2)} 输出正/负情感 logits                                         \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+关键设计选择及理由：
+
+\begin{itemize}
+    \item \textbf{分词器选 BERT-base-uncased 而非自建}：复用预训练子词知识（WordPiece），无需从零训练 tokenizer，且统一大小写降低词汇表规模（30{,}522）
+    \item \textbf{位置编码选 Sinusoidal 而非 Learned}：减少参数量，本实验固定 PE 表长度为 512（覆盖所有可能输入）
+    \item \textbf{激活函数选 GELU}：比 ReLU 更平滑（梯度不归零），是 BERT/GPT 等主流 Transformer 的标准配置
+    \item \textbf{权重初始化 BERT 风格}（\code{normal\_(0, 0.02)}）：已被验证对深层 Transformer 训练稳定有效
+    \item \textbf{分类器选 LogisticRegression 而非端到端}：解耦特征提取与分类，加速实验迭代（仅需提取一次特征即可测试不同 LR 超参）
+\end{itemize}
+
+\subsection{训练策略}
+
+\begin{itemize}
+    \item 早停法（Early Stopping）：patience 随 EPOCHS 自动缩放（\code{patience = max(2, EPOCHS // 5)}）
+    \item 断点续练（Checkpoint Resume）：\code{.safetensors} 存权重，\code{.pt} 存优化器/调度器/早停状态
+    \item 梯度裁剪：\code{max\_norm=1.0}，防止梯度爆炸
+    \item 混合精度训练：\code{torch.amp.autocast("cuda")} + \code{GradScaler}，减少显存占用
+    \item 特征提取 + LogisticRegression：Transformer 编码器作为特征提取器，句子向量送入逻辑回归分类
+\end{itemize}
+
+\subsection{超参数搜索策略}
+
+使用 Optuna 自动化超参数搜索，每 trial 训练 8 epoch，TPE 采样器，MedianPruner 提前剔除差 trial。搜索空间如表~\ref{tab:optuna-space} 所示。注意：模型结构参数中 \code{dim\_feedforward} 固定为 512（不参与搜索），其余训练超参数和部分结构参数纳入搜索。
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Optuna 搜索空间}
+    \label{tab:optuna-space}
+    \begin{tabular}{ll}
+        \toprule
+        超参数          & 搜索范围                              \\
+        \midrule
+        学习率          & 1e-5 $\sim$ 1e-3 (log 均匀)         \\
+        Batch Size   & {[}32, 64, 128{]}                 \\
+        Dropout      & 0.1 $\sim$ 0.5                    \\
+        Weight Decay & 1e-5 $\sim$ 1e-1 (log 均匀)         \\
+        Embedding 维度 & {[}64, 128, 256{]}（自动适配 nhead 整除） \\
+        注意力头数        & {[}2, 4{]}                        \\
+        编码器层数        & 1 $\sim$ 4                        \\
+        最大序列长度       & {[}128, 256, 512{]}               \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+% ================================================================
+%  四、超参数对比实验结果
+% ================================================================
+\section{超参数对比实验结果}
+
+本节对应实验手册 \textbf{8.5.4.1（模型调优对比/超参数调整）} 的步骤要求：
+\textbf{(11)} 调整 \code{epoch} / 学习率 / \code{batch\_size} 并记录测试集性能变化；
+\textbf{(12)} 对比 100 与 200 两种维度设定并分析其影响；
+\textbf{(13)} 了解 PyTorch 优化算法（本实验选用 AdamW，兼具自适应学习率与权重衰减）。
+在满足上述要求的基础上，本报告额外补充了 \code{dropout}、\code{num\_layers}、\code{nhead}、\code{weight\_decay}、\code{max\_len} 等参数的敏感性分析，用于更完整地解释性能差异来源。
+
+\subsection{Optuna 搜索结果}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Optuna 搜索结果}
+    \label{tab:optuna-results}
+    \begin{tabularx}{\textwidth}{c c c Y}
+        \toprule
+        维度   & 最优 Trial & 验证集准确率 & 关键参数                                                                                                                   \\
+        \midrule
+        100d & \#4      & 0.8854 & lr=5.99e-5, nhead=4, embed\_dim=256, dropout=0.156, num\_layers=4, batch\_size=64, weight\_decay=6.24e-5, max\_len=256 \\
+        200d & \#4      & 0.8816 & lr=5.99e-5, nhead=4, embed\_dim=256, dropout=0.156, num\_layers=4, batch\_size=64, weight\_decay=6.24e-5, max\_len=256 \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{Optuna 分析}：两个维度的最优配置完全相同（均为 Trial \#4），说明 IMDB 二分类任务在 100d 和 200d 下的最优超参方向高度一致。参数重要性排序（基于 Optuna 的 f\_importance）显示 \code{weight\_decay}（25.2\%）、\code{lr}（23.7\%）和 \code{dropout}（21.4\%）三者贡献约 70\% 的验证准确率方差，是搜索空间中影响最大的三个超参数；\code{max\_len}（13.4\%）和 \code{batch\_size}（8.9\%）影响中等；\code{embed\_dim}（5.5\%）、\code{num\_layers}（1.9\%）和 \code{nhead}（0.04\%）影响极小。学习率（5.99e-5）处于搜索空间中部偏下，dropout=0.156 偏保守（后续敏感性分析表明更高 dropout 仍有收益）。约 30\%~trial 被 MedianPruner 提前终止，主要集中在高学习率（lr$>$3e-4）区域，与学习率高重要性的结论一致。
+\end{quote}
+
+\subsection{基线 vs Optuna 最优}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{基线与 Optuna 最优对比}
+    \label{tab:baseline-vs-optuna}
+    \begin{tabular}{lccc}
+        \toprule
+        配置                           & Train Acc & Test Acc & F1     \\
+        \midrule
+        100d\_default                & 0.9860    & 0.8474   & 0.8446 \\
+        \textbf{100d\_best (Optuna)} & 0.9857    & 0.8465   & 0.8445 \\
+        200d\_default                & 0.9889    & 0.8440   & 0.8407 \\
+        \textbf{200d\_best (Optuna)} & 0.9893    & 0.8404   & 0.8392 \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\textbf{说明}：本实验采用的控制变量法基线（\code{default}）基于合理的固定结构（2 层 Transformer, EMBED\_DIM=128, DIM\_FEEDFORWARD=512, DROPOUT=0.1, LR=1e-4, BS=64）——该配置天然泛化良好，train-test gap 约 0.14，验证 loss 在第 7 epoch 后缓慢上升但未剧烈发散。Optuna 搜索阶段优化 8 epoch 验证准确率，找到的最优配置（4 层、EMBED\_DIM=256）在该维度上改善有限。由于 \code{default} 和 \code{best} 性能接近，后续敏感性分析的 baseline 统一采用 \code{best} 配置（即 Optuna 最优），每次仅改变目标超参数，以控制变量法评估各超参数的独立影响。
+
+值得注意的是，Optuna 的「最优」并未超过默认基线（100d test: 0.8474 vs 0.8465；200d: 0.8440 vs 0.8404），这并非异常——Optuna 优化的是 8 epoch 验证准确率，但敏感性分析阶段按完整训练配置（EPOCHS=20 及沿用 Optuna 搜出的所有超参）重新训练，两者的训练策略不完全等价。这也说明对此任务而言，合理的默认配置已接近局部最优，超参数调优的增益空间有限。
+
+\subsection{学习率敏感性}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{学习率敏感性}
+    \label{tab:lr-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                       & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: lr=6e-5)       & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: lr=6e-5)       & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        lr $\times$ 0.1          & 0.8798     & 0.8349          & 0.8322          & 0.8890     & 0.8438          & 0.8425          \\
+        \textbf{lr $\times$ 0.3} & 0.9466     & \textbf{0.8610} & \textbf{0.8588} & 0.9496     & \textbf{0.8595} & \textbf{0.8579} \\
+        lr $\times$ 0.5          & 0.9688     & 0.8556          & 0.8529          & 0.9696     & 0.8561          & 0.8538          \\
+        lr $\times$ 0.7          & 0.9797     & 0.8504          & 0.8476          & 0.9726     & 0.8544          & 0.8524          \\
+        lr $\times$ 2            & 0.9919     & 0.8310          & 0.8277          & 0.9933     & 0.8290          & 0.8268          \\
+        lr $\times$ 5            & 0.9941     & 0.8230          & 0.8197          & 0.9960     & 0.8181          & 0.8146          \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \sloppy\textbf{最优项}：lr$\times$0.3（实际 lr$\approx$1.8e-5），其余参数同该维度 Optuna 配置。
+\end{quote}
+
+学习率是影响最大的超参数，最优与最差 Test Acc 落差约 4.1\%（100d: 0.8610$\to$\allowbreak0.8230）。lr$\times$0.3 时 Test Acc 和 F1 均达峰值，train-test gap 约 0.09。lr$\times$0.1 时 train 仅 0.88，模型欠拟合；lr$\times$0.5$\sim$0.7 时 train 逼近 0.97$\sim$0.98 但 test 开始下滑（0.856$\to$0.850）；lr$\times$2$\sim$5 时 train 逼近 1.0 而 test 持续下跌至 0.82，过拟合严重。有趣的是，Optuna 选出的 lr（6e-5）介于 lr$\times$0.5$\sim$0.7 之间，但敏感性分析表明进一步降低至 lr$\times$0.3（$\sim$\allowbreak1.8e-5）仍有提升，说明初始学习率偏大，进一步降低可改善泛化。
+
+\subsection{Transformer 层数}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Transformer 层数敏感性}
+    \label{tab:layer-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                  & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: layers=4) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: layers=4) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        \textbf{层数=2}       & 0.9810     & \textbf{0.8494} & \textbf{0.8459} & 0.9893     & 0.8392          & 0.8354          \\
+        层数=6                & 0.9841     & 0.8432          & 0.8407          & 0.9839     & \textbf{0.8450} & \textbf{0.8431} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：100d: layers=2；200d: layers=6（与 Optuna 选择的 4 接近）。
+\end{quote}
+
+层数影响呈现维度不对称性。100d 下浅层（2 层）更优，train-test gap 最小（0.13），随层数增加 test 轻微下滑。200d 下 6 层反而略优于 4 层（0.8450 vs 0.8404），说明高维输出需要更多层来充分建模。但整体差异极小（$<$0.6\%），由于基线已使用 2 层浅层 Transformer，模型容量本身较小，层数增减的影响被收敛特性所掩盖。
+
+\subsection{Epoch 对比}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Epoch 敏感性}
+    \label{tab:epoch-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                   & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: epochs=20) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: epochs=20) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        \textbf{Epoch 10}    & 0.9623     & \textbf{0.8590} & \textbf{0.8571} & 0.9757     & \textbf{0.8520} & \textbf{0.8502} \\
+        Epoch 50             & 0.9935     & 0.8314          & 0.8304          & 0.9961     & 0.8268          & 0.8205          \\
+        Epoch 100            & 0.9956     & 0.8258          & 0.8235          & 0.9982     & 0.8163          & 0.8145          \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：epoch=10，其余参数同该维度 Optuna 配置。
+\end{quote}
+
+Epoch 的影响呈清晰的倒 U 形曲线：10 epoch 达峰值后，train 持续逼近 1.0 而 test 逐步下滑——epoch 50 时 100d Test Acc 降至 0.8314（下降 3.2\%），epoch 100 时降至 0.8258（下降 3.9\%）。train-test gap 从 10 epoch 的 0.10 膨胀至 100 epoch 的 0.17，过拟合随时间线性累积。100 epoch 时 200d Test Acc（0.8163）甚至低于默认基线（0.8440），长时间训练不仅无益反而有害。此结果再次验证了早停法（Early Stopping）的必要性。Optuna 每 trial 固定 8 epoch 虽偏保守，但恰好避开了过拟合陷阱。
+
+\subsection{Dropout}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Dropout 敏感性}
+    \label{tab:dropout-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                       & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: dropout=0.156) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: dropout=0.156) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        0.05                     & 0.9886     & 0.8437          & 0.8439          & 0.9892     & 0.8402          & 0.8384          \\
+        0.20                     & 0.9792     & 0.8488          & 0.8464          & 0.9828     & 0.8500          & 0.8482          \\
+        0.35                     & 0.9793     & 0.8514          & 0.8500          & 0.9816     & 0.8465          & 0.8445          \\
+        \textbf{0.50}            & 0.9663     & \textbf{0.8578} & \textbf{0.8563} & 0.9653     & \textbf{0.8602} & \textbf{0.8582} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：dropout=0.50，其余参数同该维度 Optuna 配置。
+\end{quote}
+
+Dropout 呈单调递增趋势：从 0.05$\to$\allowbreak0.20$\to$\allowbreak0.35$\to$\allowbreak0.50，Test Acc 稳定提升（100d: 0.8437$\to$\allowbreak0.8488$\to$\allowbreak0.8514$\to$\allowbreak0.8578），提升幅度随 dropout 增大反而加速，说明更高的 dropout 在此配置下仍有正则化收益。200d 的改善更显著（0.8402$\to$0.8602，提升 2\%），高维向量需要更强正则化来防止过拟合。Optuna 选择的 dropout=0.156 偏保守——限于 8 epoch 搜索条件下未充分探索高 dropout 的正则化效果。dropout=0.50 时 train-test gap 从 0.14 收窄至 0.11，泛化能力改善明显。
+
+\subsection{Embedding 维度}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Embedding 维度敏感性}
+    \label{tab:embed-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                   & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: embed=256) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: embed=256) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        \textbf{64}          & 0.9525     & \textbf{0.8608} & \textbf{0.8593} & 0.9577     & \textbf{0.8592} & \textbf{0.8567} \\
+        128                  & 0.9655     & 0.8582          & 0.8565          & 0.9699     & 0.8589          & 0.8570          \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：embed\_dim=64（优于 Optuna 的 256），其余参数同该维度 Optuna 配置。
+\end{quote}
+
+嵌入维度的影响呈单调递减趋势：64 $\to$ 128 $\to$ 256，Test Acc 逐步下降（100d: 0.8608$\to$\allowbreak0.8582$\to$\allowbreak0.8465，200d: 0.8592$\to$\allowbreak0.8589$\to$\allowbreak0.8404）。最小值 64 最优，这与直觉相反——通常更大的 $d_{\text{model}}$ 应提升性能。但在本任务中，默认基线已使用 2 层浅层 Transformer，更大的嵌入维度（256）引入过多参数导致过拟合。embed\_dim=64 时 train-test gap 仅 0.09，泛化优于 256（gap=0.14）。Optuna 为 100d 和 200d 均选择了 256，在 8 epoch 的限制下更大的模型更快拟合训练数据从而获得更高的验证准确率，但这种早期优势在更长训练中消失。在敏感性分析中（完整 20 epoch），较小的嵌入维度配合模型整体收敛特性反而泛化更好，说明搜索约束与训练策略之间的权衡。
+
+\subsection{注意力头数}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{注意力头数敏感性}
+    \label{tab:nhead-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                 & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: nhead=4) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: nhead=4) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        Head=2             & 0.9819     & 0.8468          & 0.8441          & 0.9861     & 0.8454          & 0.8426          \\
+        \textbf{Head=8}    & 0.9843     & \textbf{0.8479} & \textbf{0.8456} & 0.9871     & \textbf{0.8458} & \textbf{0.8448} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：head=8（小幅优于 Optuna 的 4），其余参数同该维度 Optuna 配置。
+\end{quote}
+
+注意力头数影响极小，最优与最差差异 $<$ 0.15\%。8 头在两个维度上均为最优（0.8479/0.8458），略微优于 4 头（0.8465/0.8404）和 2 头（0.8468/0.8454）。由于 EMBED\_DIM=256 能被 8 整除，增加注意力头数不会引入信息分割损失，8 头提供了更多的语义子空间分解。但 200d 下 8 头的改善幅度（0.8458 vs 0.8404）大于 100d（0.8479 vs 0.8465），说明高维句子向量对多角度注意力解析的收益更大。
+
+\subsection{Batch Size}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{Batch Size 敏感性}
+    \label{tab:batch-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置               & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: bs=64) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: bs=64) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        BS=32            & 0.9886     & 0.8406          & 0.8389          & 0.9889     & 0.8418          & 0.8388          \\
+        BS=128           & 0.9836     & 0.8482          & 0.8451          & 0.9851     & 0.8456          & 0.8433          \\
+        \textbf{BS=256}  & 0.9730     & \textbf{0.8540} & \textbf{0.8519} & 0.9779     & \textbf{0.8534} & \textbf{0.8507} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：batch\_size=256（128 次优），其余参数同该维度 Optuna 配置。
+\end{quote}
+
+Batch Size 呈单调递增趋势：32 $\to$ 64 $\to$ 128 $\to$ 256，Test Acc 逐步提升（100d: 0.8406$\to$0.8540；200d: 0.8418$\to$0.8534），256 达峰值。在浅层模型（2 层）下，更大 batch 的梯度更加稳定，且模型容量较小不易因大 batch 陷入尖锐局部极小值。更大的 batch 在此处带来的稳定梯度更新促进了更快的收敛。但 256 相对于 128 的提升已收窄（100d: +0.0058），说明最优值趋于饱和。
+
+\subsection{学习率调度器}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{学习率调度器敏感性}
+    \label{tab:scheduler-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                          & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: scheduler=linear) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: scheduler=linear) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        Cosine                      & 0.9828     & \textbf{0.8474} & \textbf{0.8448} & 0.9871     & \textbf{0.8423} & \textbf{0.8398} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：Linear Warmup 和 Cosine 差异极小，其余参数同该维度 Optuna 配置。
+\end{quote}
+
+学习率调度器的影响最小，Linear 与 Cosine 的 Test Acc 差 $<$ 0.002。Cosine 在 100d 下略好（+0.0009），200d 下略好（+0.0019），方向一致但幅度可忽略。主要原因：最优 epoch 仅为 10，总步数少，Cosine 的完整退火周期无法充分展现优势；且 AdamW 的自适应性已部分替代了调度器的作用。
+
+\subsection{权重衰减}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{权重衰减敏感性}
+    \label{tab:wd-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                   & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: wd=6.2e-5) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: wd=6.2e-5) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        \textbf{1e-4}        & 0.9819     & \textbf{0.8487} & \textbf{0.8484} & 0.9857     & 0.8445          & 0.8425          \\
+        1e-3                 & 0.9850     & 0.8450          & 0.8433          & 0.9855     & 0.8456          & 0.8431          \\
+        1e-2                 & 0.9835     & 0.8474          & 0.8462          & 0.9894     & 0.8445          & 0.8418          \\
+        \textbf{1e-1}        & 0.9809     & \textbf{0.8491} & \textbf{0.8471} & 0.9832     & \textbf{0.8477} & \textbf{0.8462} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：100d: wd=0.1（最高）；200d: wd=0.1（最高）。其余参数同该维度 Optuna 配置。
+\end{quote}
+
+权重衰减呈弱单调递增趋势：从 1e-4 到 0.1，Test Acc 稳定在 0.845~0.849 区间（100d）和 0.844~0.848（200d），最优值 0.1 仅比基线（6.2e-5）提升约 0.3\%。Weight Decay 的影响非常有限，原因在于模型容量较小（2 层 Transformer）且已配合 dropout=0.156 的正则化，额外的 L2 约束带来的边际收益不大。但 0.1 较 6.2e-5 提升一个量级以上且无负面效应，说明在浅层 Transformer 上适当提高 weight decay 是安全的正则化手段。
+
+\subsection{最大序列长度}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{最大序列长度敏感性}
+    \label{tab:maxlen-sensitivity}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l Y Y Y Y Y Y}
+        \toprule
+        配置                    & 100d Train & 100d Test       & 100d F1         & 200d Train & 200d Test       & 200d F1         \\
+        \midrule
+        基线 (100d: maxlen=256) & 0.9857     & 0.8465          & 0.8445          & ---        & ---             & ---             \\
+        基线 (200d: maxlen=256) & ---        & ---             & ---             & 0.9893     & 0.8404          & 0.8392          \\
+        \textbf{128}          & 0.9792     & 0.8002          & 0.7976          & 0.9777     & 0.8003          & 0.7967          \\
+        512                   & 0.9857     & \textbf{0.8438} & \textbf{0.8420} & 0.9860     & \textbf{0.8413} & \textbf{0.8384} \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+\begin{quote}
+    \textbf{最优项}：maxlen=256（基线本身），其余参数同该维度 Optuna 配置。
+\end{quote}
+
+最大序列长度在 256 和 512 之间差异极小（$<$0.3\%），但 128 显著劣化（Test Acc 降低约 4.6\%）。IMDB 影评的 token 长度分布中，512 仅比 256 多覆盖少量长尾影评，因此 256$\to$512 收益甚微；但截断至 128 会丢失大量长影评的关键信息。Optuna 自动选择 256 是最优平衡：充分捕获影评语义的同时避免不必要的计算开销。
+
+\subsection{各敏感性最优汇总}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{各敏感性最优汇总}
+    \label{tab:summary}
+    \footnotesize
+    \begin{tabularx}{\textwidth}{l c Y Y Y c Y Y Y}
+        \toprule
+        超参           & 100d 最优值      & 100d Train & 100d Test & 100d F1 & 200d 最优值      & 200d Train & 200d Test & 200d F1 \\
+        \midrule
+        学习率          & lr$\times$0.3 & 0.9466     & 0.8610    & 0.8588  & lr$\times$0.3 & 0.9496     & 0.8595    & 0.8579  \\
+        Epoch        & 10            & 0.9623     & 0.8590    & 0.8571  & 10            & 0.9757     & 0.8520    & 0.8502  \\
+        Embedding    & 64            & 0.9525     & 0.8608    & 0.8593  & 64            & 0.9577     & 0.8592    & 0.8567  \\
+        Dropout      & 0.50          & 0.9663     & 0.8578    & 0.8563  & 0.50          & 0.9653     & 0.8602    & 0.8582  \\
+        Batch Size   & 256           & 0.9730     & 0.8540    & 0.8519  & 256           & 0.9779     & 0.8534    & 0.8507  \\
+        Weight Decay & 0.1           & 0.9809     & 0.8491    & 0.8471  & 0.1           & 0.9832     & 0.8477    & 0.8462  \\
+        层数           & 2             & 0.9810     & 0.8494    & 0.8459  & 6             & 0.9839     & 0.8450    & 0.8431  \\
+        注意力头数        & 8             & 0.9843     & 0.8479    & 0.8456  & 8             & 0.9871     & 0.8458    & 0.8448  \\
+        调度器          & cosine        & 0.9828     & 0.8474    & 0.8448  & cosine        & 0.9871     & 0.8423    & 0.8398  \\
+        最大序列长度       & 256           & 0.9857     & 0.8465    & 0.8445  & 256           & 0.9893     & 0.8404    & 0.8392  \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+各超参数单独调整时，最优配置的 train acc 大多在 0.95-0.98 区间，与 test acc 差距 0.09-0.13，表明 Optuna 找到的参数范围泛化尚可。
+
+\textbf{影响程度排序}（按最优与最差 Test Acc 之差；100d/200d 取均值）：
+
+\begin{table}[!htbp]
+    \centering\footnotesize
+    \caption{超参数影响程度排序}
+    \label{tab:impact-ranking}
+    \begin{tabularx}{\textwidth}{l c c Y}
+        \toprule
+        超参数          & Test Acc 波动范围      & Optuna 重要性 & 分析                       \\
+        \midrule
+        最大序列长度       & 0.798 $\sim$ 0.845 & 13.4\%     & 128 严重劣化，256/512 接近      \\
+        Epoch        & 0.821 $\sim$ 0.856 & ---        & 过长训练严重过拟合                \\
+        学习率          & 0.821 $\sim$ 0.860 & 23.7\%     & 最优窗口狭窄（1.8e-5$\sim$6e-5） \\
+        Dropout      & 0.842 $\sim$ 0.859 & 21.4\%     & 高 dropout 稳定有收益          \\
+        Embedding    & 0.843 $\sim$ 0.860 & 5.5\%      & 小维度泛化更好                  \\
+        Batch Size   & 0.841 $\sim$ 0.854 & 8.9\%      & 大 batch 更优               \\
+        Weight Decay & 0.844 $\sim$ 0.848 & 25.2\%     & Optuna 搜索中影响最大，敏感性分析中影响小 \\
+        层数           & 0.843 $\sim$ 0.847 & 1.9\%      & 维度不对称                    \\
+        注意力头数        & 0.843 $\sim$ 0.847 & 0.04\%     & 几乎无差异                    \\
+        调度器          & 0.841 $\sim$ 0.845 & ---        & 可忽略                      \\
+        \bottomrule
+    \end{tabularx}
+\end{table}
+
+注意：\textbf{Test Acc 波动范围}衡量的是"固定其余参数为最优值时，单独改变该参数对最终测试准确率的影响"；\textbf{Optuna 重要性}衡量的是"在搜索空间中同时变化所有参数时，该参数解释的验证准确率方差比例"。两者可能不一致（如 \code{weight\_decay} 在搜索中重要但在最优配置附近不敏感），从不同角度反映了参数的影响：前者适合指导最终配置选择，后者反映搜索过程中的关键因素。
+
+\textbf{关键发现}：
+
+\begin{itemize}
+    \item \textbf{超参数影响差异显著}——超参数调优的最大提升约为 1.5\%（Epoch 从 100 降至 10），各参数按影响程度可划分为多个梯队。这说明\textbf{模型结构的合理基线选择比超参数微调更重要}。
+    \item \textbf{Epoch 和最大序列长度}对测试准确率的影响范围最大（$\sim$4\%），但 Epoch 的倒 U 形曲线表明合理停止比更多训练更重要；最大序列长度 128 的显著劣化说明长文本信息不容丢失。
+    \item \textbf{Optuna 搜索阶段} \code{weight\_decay}（25.2\%）、\code{lr}（23.7\%）和 \code{dropout}（21.4\%）是贡献方差最大的三个参数，三者合计约 70\%。但在最优配置附近的敏感性分析中，三个参数产生的 Test Acc 波动均 $<$2\%，说明 Optuna 搜索已找到相对稳健的区域。
+    \item \textbf{模型容量相关参数}（层数、embedding 维度、注意力头数）在两种评估方式下影响均较小，因为 2 层基线已足够应对 IMDB 二分类任务。
+    \item \textbf{维度 $\times$ 头数的交互效应}仍存在：200d 下 8 头优于 4 头，而 100d 下 4 头与 8 头几乎持平。
+\end{itemize}
+
+% ================================================================
+%  五、输出向量维度 100 vs 200 性能对比
+% ================================================================
+\section{句子向量输出维度（100 vs 200）性能对比}
+
+\begin{table}[!htbp]
+    \centering
+    \caption{100d 与 200d 性能对比}
+    \label{tab:100-vs-200}
+    \begin{tabular}{lcc}
+        \toprule
+        指标                  & 100d (Optuna 最优) & 200d (Optuna 最优) \\
+        \midrule
+        Best Trial Test Acc & 0.8854           & 0.8816           \\
+        最佳敏感性 Test Acc      & 0.8610           & 0.8602           \\
+        Train Acc           & 0.9857           & 0.9893           \\
+        F1                  & 0.8445           & 0.8392           \\
+        训练时长 (Optuna)       & $\sim$22\,min    & $\sim$26\,min    \\
+        所需参数量               & 较小               & 略大               \\
+        \bottomrule
+    \end{tabular}
+\end{table}
+
+\textbf{结论：输出向量维度从 100 增至 200 对性能无实质影响，且计算开销相近（因为基线模型结构已一致）。}
+
+\textbf{性能分析}：两个维度的 Optuna 搜索找到了完全相同的最优配置（Trial \#4, lr=5.99e-5, embed\_dim=256, dropout=0.156, num\_layers=4, batch\_size=64），说明在模型结构相同时，句子向量维度的变化不影响超参数搜索方向。各敏感性分析也显示 100d 和 200d 的表现高度同步——几乎所有参数的最优值在两个维度上一致（lr$\times$0.3, epoch=10, dropout=0.50, embed\_dim=64, bs=256, wd=0.1, head=8）。IMDB 二分类所需的区分性特征在 100 维内已足够编码，额外 100 维未引入可用的增量信息。
+
+\textbf{效率分析}：两个维度的训练时间接近（22 min vs 26 min），因为 Optuna 搜索中 batch\_size 在两个维度上均为 64，每 epoch 步数一致；且 LogisticRegression 的 L-BFGS 求解器对 100 维和 200 维的计算量差异在 IMDB 数据规模下不显著。总体而言，输出维度在本实验配置下不是影响训练效率的关键因素。
+
+% ================================================================
+%  六、调试策略与问题解决
+% ================================================================
+\section{调试策略与问题解决}
+
+\subsection{数据泄露：验证集\slash 测试集隔离}
+
+\textbf{问题}：初期直接在完整训练集上训练后，反复用测试集准确率判断是否要调参，相当于测试集信息间接参与了模型选择，最终报告的准确率会虚高。
+
+\textbf{解决}：从训练集中分割 80\% 训练 + 20\% 验证（\code{\_create\_train\_val\_loaders}），所有调参决策（早停触发、Optuna trial 评分、敏感性分析最优选择）均基于验证集，测试集仅在最终评估时使用一次。划分使用固定随机种子（seed=42 的独立 \code{torch.Generator}），确保不同超参配置的验证集完全一致。
+
+\textbf{验证方法}：对比同一配置多次运行的验证 loss 波动 $<$ 0.01，确认划分可复现。
+
+\subsection{模型结构验证：序列长度与 PE 表对齐}
+
+\textbf{问题}：Optuna 搜索中 Trial 0 立即报错 \code{RuntimeError: The size of tensor a (256) must match the size of tensor b (128)}。原因是输入序列按 \code{MAX\_LEN=256} 截断，但 PositionalEncoding 的 PE 表使用了 trial 建议的 \code{max\_len=128}，加法操作时输入（256 长）与 PE 表（128 长）无法广播对齐。
+
+\textbf{解决}：
+\begin{enumerate}
+    \item 新增常量 \code{MAX\_POSITION = 512}，PE 表固定为 512 个位置（覆盖所有可能输入），不再跟随模型的 \code{max\_len} 参数
+    \item 模型 forward 中添加序列截断：\code{input\_ids = input\_ids[:, :self.max\_len]}，使 Optuna 的 \code{max\_len} 实际控制模型看到的 token 数量
+\end{enumerate}
+
+\textbf{验证方法}：print 日志确认不同 \code{max\_len} 下 PE 表始终为 (1, 512, \allowbreak embed\_dim)，且输入张量已被正确截断。
+
+\subsection{超参配置一致性：DataLoader 的 batch\_size 脱钩}
+
+\textbf{问题}：敏感性分析中的对比实验配置（如 \code{100d\_bs\_128}）指定了 \code{BATCH\_SIZE=128}，但 \code{eval\_model} 内部的 DataLoader 始终使用模块级全局 \code{BATCH\_SIZE}（64）构建，而仅将配置值传给 \code{train\_model}。结果：训练阶段的 optimizer step 按 128 计算，实际 DataLoader 却只产出 64 大小的 batch，scheduler 步数膨胀约 2 倍，量化指标统计也产生偏差。
+
+\textbf{解决}：\code{eval\_model} 从 \code{hyperparams} 字典读取 \code{BATCH\_SIZE} 后传给 DataLoader 构建函数，使训练和特征提取使用统一的 batch\_size。
+
+\textbf{验证方法}：打印 \code{len(train\_loader)} 确认不同配置下 batch 数量与预期一致（25000/bs）。
+
+\subsection{训练中断与断点续练}
+
+\textbf{问题}：长时间训练（Optuna 30 trials $\times$ 8 epochs + 60+ 组敏感性配置）可能因集群超时、OOM 或网络断开意外中断，已完成的 epoch 和 trial 全部丢失。
+
+\textbf{解决}：
+\begin{itemize}
+    \item \textbf{Train level}：每个 epoch 后保存 checkpoint，权重存 \code{.safetensors}（零拷贝加载），优化器/调度器/早停状态存 \code{.pt}。启动时自动检测 + 校验 \code{embed\_dim}、\code{nhead}、\code{num\_layers}、\code{vector\_dim} 一致性，早停计数器沿续
+    \item \textbf{Optuna level}：SQLite 持久化 + \code{load\_if\_exists=True}，续搜自动跳过已完成 trial
+    \item \textbf{Sensitivity level}：MD5 签名缓存 (\code{comparison\_cache.json})，相同配置跳过重跑
+    \item \textbf{主动重练}：\code{--retrain} 参数新建独立目录（outputs/2/），产物与历史完全隔离
+\end{itemize}
+
+\subsection{梯度爆炸与混合精度下溢}
+
+\textbf{问题}：实验早期训练 loss 在某一 batch 突变为 NaN，经排查是梯度值过大导致参数越界。引入混合精度训练（AMP）后又发现小梯度被 float16 下溢截断为零，模型停止更新。
+
+\textbf{解决}：梯度裁剪 \code{max\_norm=1.0} 限制 L2 范数上限；AMP 侧使用 \code{GradScaler} 动态放大 loss 再缩小梯度，确保小梯度在 float16 精度下不丢失。
+
+\textbf{验证方法}：观察 loss 曲线是否稳定下降、无 NaN；对比 AMP 开/关的 Test Acc 差异 $<$ 0.002，确认精度无损。
+
+\subsection{参数初始化稳定性}
+
+\textbf{问题}：不同运行时由于随机种子或模型初始化差异，同一超参配置可能产出不同结果，导致敏感性分析的结论不可靠。
+
+\textbf{解决}：
+\begin{itemize}
+    \item 全局种子固定（\code{set\_seed(42)}——含 Python/CUDA/cuDNN deterministic 模式）
+    \item 验证集划分使用独立 \code{torch.Generator(seed=42)}，不受模型训练随机性影响
+    \item 模型权重的 BERT 风格初始化（\code{normal\_(0, 0.02)}）在固定种子下可复现
+\end{itemize}
+
+\subsection{配置签名与缓存一致性}
+
+\textbf{问题}：缓存 MD5 签名基于超参数字典计算，若新增/删除超参字段，相同配置的签名会变化，已有缓存全部失效。此外浮点数在 JSON 序列化中的精度损失可能导致缓存误命中。
+
+\textbf{解决}：签名计算排除 \code{name} 字段（仅含超参本身），JSON 使用指定精度输出（\code{float\_format=".\%4f"}）。缓存文件按输出目录隔离（outputs/1/ vs outputs/2/），\code{--retrain} 时不受旧缓存干扰。
+
+% ================================================================
+%  七、思考题
+% ================================================================
+\section{思考题}
+
+\subsection{思考题 1：为什么向量维度增加可能提升模型性能？是否存在性能上限？}
+
+\textbf{提升原因}：更高的向量维度意味着每个 token 有更多的语义特征通道，可以编码更丰富的语言信息（句法结构、语义角色、上下文关系等），从而提高模型对文本的理解能力。本实验中对比 100d 和 200d 句子向量维度时发现，两者的 Optuna 搜索结果和敏感性分析表现高度同步——最佳 Test Acc 差值不足 0.1\%，说明 IMDB 二分类所需的区分性特征在 100 维内已基本饱和。嵌入维度（$d_{\text{model}}$）的敏感性也支持这一结论：64 维已能取得最优结果（0.8608），继续增加至 256 维反而因过拟合而劣化。
+
+\textbf{性能上限}：存在明确上限。当维度超过任务复杂度所需时：
+
+\begin{itemize}
+    \item 引入冗余参数，增加过拟合风险（本实验中 embed\_dim=256 的 train-test gap 为 0.14，64 仅为 0.09）
+    \item 计算开销线性增长（200d 输出维度虽未显著增加训练时间，但更大嵌入维度的参数量成倍增加）
+    \item 受限于数据集规模，维度-样本量之间需平衡（维度越高，所需训练数据越多）
+\end{itemize}
+
+理论上限由数据集复杂度、样本量、任务难度共同决定。对 IMDB 二分类，句子向量 100 维、嵌入维度 64~128 维已足够，继续增加无正向收益。
+
+\subsection{思考题 2：保持其他参数一致的意义是什么？如何验证参数设置合理性？}
+
+\textbf{意义}：控制变量法——单次只改变一个超参数，确保性能差异完全由该超参数引起，排除交互干扰。这是科学实验的基本原则。
+
+\textbf{验证方法}：
+
+\begin{enumerate}
+    \item \textbf{观察 loss 曲线}：训练 loss 持续下降且验证 loss 稳定 $\to$\allowbreak 参数合理；验证 loss 反弹 $\to$\allowbreak 过拟合
+    \item \textbf{早停触发时机}：epoch 10$\sim$15 触发说明训练效率正常，epoch 1$\sim$2 触发说明学习率过大
+    \item \textbf{跨配置一致性}：同一超参的不同取值应有单调/合理的变化趋势（如 lr$\times$\allowbreak0.1$\to$\allowbreak0.3$\to$\allowbreak0.5 性能逐步提升）
+    \item \textbf{Optuna 返回的分布}：搜索完成后看参数重要性分布，若某参数重要性接近 0，说明对该任务不敏感
+\end{enumerate}
+
+\subsection{思考题 3：使用逻辑回归作为分类器的优势与局限有哪些？}
+
+\textbf{优势}：
+
+\begin{itemize}
+    \item 简单高效：训练速度快，适合高维特征（本实验的特征维度 100~200）
+    \item 可解释性强：权重系数直接反映特征重要性
+    \item 概率输出：天然输出决策概率，便于阈值调整和置信度评估
+    \item 正则化支持：L2 正则化防止过拟合
+\end{itemize}
+
+\textbf{局限}：
+
+\begin{itemize}
+    \item 决策边界线性：无法学习特征间的非线性交互（Transformer 的句子向量已是高维抽象特征，线性分类器在此场景下足够）
+    \item 对异常值敏感：受极端特征值影响较大，需配合特征标准化（StandardScaler）
+    \item 特征工程依赖：分类质量高度依赖输入特征质量——此处 Transformer 负责特征提取，LR 负责分类，属于互补组合
+\end{itemize}
+
+\subsection{思考题 4：实验中哪些步骤对最终结果影响最大？为什么？}
+
+综合敏感性分析（Test Acc 波动范围）和 Optuna 参数重要性的量化数据：
+
+\begin{enumerate}
+    \sloppy\item \textbf{最大序列长度}（决定训练效率和模型可获取的文本信息量）——截断至 128 导致 Test Acc 下降约 4.6\%（0.846$\to$0.800），大量长影评信息丢失；256 与 512 差异极小（$<$0.3\%）。建议使用 256 作为默认值，平衡计算开销和信息完整性。
+    \item \textbf{Epoch 数}（Test Acc 波动 $\sim$3.8\%）——倒 U 形曲线，10 epoch 达峰值。超时后过拟合线性累积（100 epoch 时 200d Test Acc 从 0.852 降至 0.816，降幅 4.2\%）。早停法在此场景下至关重要。
+    \item \textbf{学习率}（Test Acc 波动 $\sim$3.5\%，Optuna 重要性 23.7\%）——lr$\times$0.3（$\sim$1.8e-5）最优。过小（$\times$0.1）欠拟合（train=0.88），过大（$\times$5）过拟合（test=0.82）。最优窗口狭窄，需精细调整。
+    \item \textbf{Dropout}（Test Acc 波动 $\sim$1.7\%，Optuna 重要性 21.4\%）——在浅层模型中高 dropout（0.50）持续提供正则化收益，搜索和敏感性分析结论一致。
+    \item \textbf{Embedding 维度 + Batch Size}（Test Acc 波动 $\sim$1.2\%）——小嵌入维度（64）和大 batch（256）在浅层模型上表现更优，但影响有限。
+    \item \textbf{Weight Decay}（Test Acc 波动 $<$0.5\%，但 Optuna 重要性 25.2\%）——在最优配置附近不敏感，但在搜索空间中与其他参数交互显著，是 Optuna 搜索阶段最重要的参数。在最终配置选择时，取 0.1 可获得最稳定结果。
+    \item \textbf{其他参数（注意力头数、调度器、层数）}（影响 $<$0.5\%，Optuna 重要性 $<$2\%）——在当前模型规模和 AdamW 优化器下几乎无影响，配置时可采用默认值。
+\end{enumerate}\fussy
+
+\end{document}

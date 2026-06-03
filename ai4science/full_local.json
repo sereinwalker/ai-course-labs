@@ -1,0 +1,27 @@
+{
+  "data": {
+    "sample_rows": -1
+  },
+  "expansion": {
+    "operators": ["power", "binary"],
+    "max_features": 1000000,
+    "max_feature_freq": 2
+  },
+  "sis": {
+    "enabled": true,
+    "top_n": 500,
+    "dim_filter": true,
+    "collinearity_threshold": 0.95
+  },
+  "iterative_search": {
+    "enabled": true,
+    "max_iterations": 30,
+    "sliding_window": 10,
+    "r2_threshold": 0.99,
+    "top_n_expand_next": 30
+  },
+  "checkpoint": {
+    "enabled": true,
+    "dir": "checkpoints/"
+  }
+}

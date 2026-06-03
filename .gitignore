@@ -1,0 +1,55 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.pytest_cache/
+*.egg-info/
+
+# IDE
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
+
+# LaTeX build artifacts
+*.aux
+*.log
+*.out
+*.synctex.gz
+*.toc
+*.bbl
+*.blg
+*.fls
+*.fdb_latexmk
+*.lof
+*.lot
+
+# Archives
+*.zip
+*.tar
+*.gz
+*.rar
+
+# Data & outputs (keep small CSVs, exclude large/auto-generated)
+output/
+runs/
+artifacts/
+result/
+figure/
+build/
+pretrained/
+legacy/
+
+# Dataset directories (raw datasets, too large for git)
+data_thchs30/
+speech_commands_v0.02/
+IMDB_datasets/
+tokenizer-bert-base-uncased/

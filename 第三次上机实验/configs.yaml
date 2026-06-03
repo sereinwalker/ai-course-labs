@@ -1,0 +1,112 @@
+# 运行时配置
+runtime:
+  # 全局随机种子：控制数据打乱与训练可复现性
+  seed: 42
+  # 是否启用确定性计算（更可复现，但可能稍慢）
+  deterministic: true
+
+# 工件输出配置
+artifacts:
+  # 保存模型权重、报告与推理结果
+  dir: artifacts
+
+# 业务约束配置
+constraints:
+  # 可接受的最大误报率(FPR)，取值范围 [0, 1]
+  max_acceptable_fpr: 0.35
+
+# 模型配置
+model:
+  # 逻辑回归正则类型（l1 / l2）
+  norm_type: l1
+
+# 训练配置
+train:
+  # 初始分类阈值：训练后会以此为起点做阈值搜索
+  initial_threshold: 0.30
+  # 优化器学习率：过大可能震荡，过小收敛慢
+  learning_rate: 0.005
+  # 最大训练轮次
+  num_epochs: 100
+  # L1 正则权重：鼓励稀疏权重
+  l1_weight: 0.0001
+  # L2 权重衰减：抑制过拟合
+  l2_weight_decay: 0.0001
+  # 早停耐心值：验证集 AUC 连续多少轮不提升则停止
+  patience: 15
+  # 训练 DataLoader 批大小
+  batch_size: 64
+  # 基线实验的类别权重（加权实验会自动使用类别不平衡比）
+  baseline_pos_weight: 1.0
+
+# 评估配置
+eval:
+  # 评估 DataLoader 批大小
+  batch_size: 64
+
+  # 阈值搜索区间与步数
+  threshold_grid:
+    min: 0.05
+    max: 0.95
+    steps: 91
+
+  # 测试集报告中的阈值扫描区间（用于画阈值-指标曲线）
+  threshold_sweep:
+    min: 0.05
+    max: 0.95
+    steps: 37
+
+  # 概率校准曲线参数
+  calibration:
+    n_bins: 10
+    strategy: quantile
+
+  # 分层评估参数
+  stratify:
+    quantile_bins: 4
+    min_group_size: 30
+    default_numeric_method: quantile
+    group_columns:
+      - subGrade
+      - loanAmnt
+      - annualIncome
+      - dti
+      - interestRate
+      - term
+    feature_methods:
+      subGrade: quantile
+      loanAmnt: quantile
+      annualIncome: quantile
+      dti: quantile
+      interestRate: quantile
+      term: categorical
+
+  # Bootstrap 重采样次数（用于置信区间）
+  bootstrap:
+    n_samples: 1000
+
+  # 权重接近 0 的判定阈值（用于“被淘汰特征”分析）
+  weight_prune_threshold: 0.0001
+
+# 预处理配置
+preprocess:
+  drop_columns:
+    - id
+    - grade
+    - employmentTitle
+    - postCode
+    - title
+  earlies_creditline_format: '%b-%Y'
+  float_dtype: float32
+  employment_map:
+    '< 1 year': 0
+    '1 year': 1
+    '2 years': 2
+    '3 years': 3
+    '4 years': 4
+    '5 years': 5
+    '6 years': 6
+    '7 years': 7
+    '8 years': 8
+    '9 years': 9
+    '10+ years': 12

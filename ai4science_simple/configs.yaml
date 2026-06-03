@@ -1,0 +1,48 @@
+defaults:
+  # ── 随机种子 ──────────────────────────────────────────────
+  seed: 42 # 全局随机种子，保证可复现
+
+  # ── 数据路径 ──────────────────────────────────────────────
+  data:
+    data_path: data/data.csv # 特征数据（列 = 原始特征，行 = 样本）
+    focus_path: data/focus.csv # 目标变量 q（单列）
+
+  # ── 特征扩展 ──────────────────────────────────────────────
+  expansion:
+    operators: [power, binary, ternary] # 使用哪些算子（逐轮依次应用）
+    max_features: 1000000 # 扩展后特征总数上限（爆炸守卫）
+    max_order: 5  # 0=算子模式（逐轮）, >0=组合展开模式（幂变体 × K元笛卡尔积）
+    dim_tolerance: 1.0 # 量纲过滤 L∞ 容差；-1=不过滤, >=0 时过滤掉量纲偏差超此值的组合
+
+  # ── SIS 筛选 ─────────────────────────────────────────────
+  sis:
+    enabled: true # true=执行 SIS 筛选, false=跳过
+    top_n: 200 # SIS 保留的特征数（减小→加快迭代）
+    collinearity_threshold: 0.95 # 共线性剔除阈值：>0 时剔除与已选特征相关性超过该值的冗余特征
+
+  # ── 系数拟合 ──────────────────────────────────────────────
+  fitting:
+    lambda_reg: 0.1 # 岭回归正则化强度（增大→抑制过拟合）
+    method: analytical # "analytical"=闭式解（快）, "neural"=SGD（慢但可用于对比）
+    neural_epochs: 50 # neural 模式：训练轮数
+    neural_batch: 128 # neural 模式：batch size
+    neural_lr: 0.1 # neural 模式：初始学习率
+
+  # ── SO 稀疏优化 ───────────────────────────────────────────
+  sparsifying:
+    enabled: true # 是否在 SIS→fit→sort 后执行多轮 SO 稀疏优化
+    max_n_terms: 3 # SO 最多允许的项数
+    min_r2_improvement: 0.0001 # SO 新增一项要求的最小 R² 提升，低于则回退
+
+  # ── 迭代搜索 ──────────────────────────────────────────────
+  iterative:
+    enabled: false # true=启用迭代搜索（多轮 expand→SIS→fit→sort 循环）
+    max_iterations: 8 # 最多迭代轮数（减小→加快）
+    min_rounds: 3 # 最低轮次
+    r2_threshold: 0.95 # 目标 R²，达到即收敛停止
+    sliding_window: 3 # 连续 N 轮判定"提升不足"的窗口大小
+    min_improvement: 0.01 # sliding_window 轮内总 R² 提升低于此值则停止（加大→更快停）
+    top_n_expand_next: 20 # 每轮取 top N 个特征作为下轮 base（减小→大幅加快扩展速度）
+    sis_top_n: 200 # 每轮 SIS 保留的特征数
+
+

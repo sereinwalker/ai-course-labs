@@ -1,0 +1,107 @@
+# SISSO 符号回归框架 —— 双环境配置（local / cluster）
+
+defaults: &defaults
+  device: auto # auto / cpu / cuda; auto 在 main.py 中解析
+  seed: 42
+  dimensions: # 输入特征的量纲 [M, L, T, I, Θ, N, J]
+    omeg: [0, 3, 0, 0, 0, 0, 0] # Ω 体积 = L³
+    gam: [1, 0, -2, 0, 0, 0, 0] # γ 表面能 = M·T⁻²
+    ras: [0, 1, 0, 0, 0, 0, 0] # R 半径 = L
+    alpl: [0, 0, 0, 0, 0, 0, 0] # α 接触角 = 无量纲
+    kT: [1, 2, -2, 0, 0, 0, 0] # kT 能量 = M·L²·T⁻²
+  target_dimensions: [0, 0, 0, 0, 0, 0, 0] # q 生长级数 = 无量纲
+  data_split: # 数据集划分
+    train_ratio: 0.7
+    val_ratio: 0.15
+    # test_ratio 由 1 - train_ratio - val_ratio 自动确定
+  sparsifying:
+    enabled: true # SO 步骤开关
+    max_n_terms: 3 # 最大项数（不含 bias；物理公式极少需要 5 项以上）
+    min_r2_improvement: 0.000001 # 单次迭代最小 R² 提升
+    dim_mode: strict # strict=匹配目标量纲, lenient=不过滤, intra_term=组内自洽
+    n_select: 15 # 残差驱动筛选每轮最多新增候选数；越小噪声特征表演空间越小
+    # 模型选择使用 BIC（贝叶斯信息准则），无额外参数需配置
+
+local:
+  <<: *defaults
+  data:
+    data_path: data/data.csv
+    focus_path: data/focus.csv
+    sample_rows: -1 # 全量数据（974 行）；设为 >0 的值可快速验证逻辑
+  expansion:
+    operators: [power, binary] # 本地仅基础算子（避免 ternary/math_ops 膨胀过慢）
+    max_features: 1000000 # 内存守卫上限
+    max_levels: 2 # 仅单次搜索模式有效；迭代搜索下由 max_iterations 代替
+    max_feature_freq: 2 # 频率惩罚：单个基础特征在复合表达式中最多出现次数（≤0 禁用）
+    max_complexity: 20 # 结构复杂度上限（加权操作数；>0 时丢弃超限特征抑制过拟合）
+  sis:
+    enabled: true # 可禁用 SIS 以对比耗时（§9.6.2）
+    top_n: 500
+    epsilon: 0.00000001 # 1e-8，防止常数特征除零
+    dim_boost: 1.2 # 无量纲特征相关性乘数（>1 给软偏好，不排除非无量纲中间体）
+    collinearity_threshold: 0.95 # 共线性过滤阈值（0~1, 0=禁用）；剔除相关性超阈值的冗余特征
+  fitting:
+    complexity_penalty: 1.0  # BIC 复杂度惩罚权重（0=禁用）；值越大对复杂表达式惩罚越强
+    method: analytical # analytical / neural / both
+    reg_type: lasso # ridge(L2) / lasso(L1)；L1 将无用系数自动压零，适合稀疏符号回归
+    analytical:
+      lambda_reg: 0.01 # 正则化系数；增大至 1e-2 压制噪声系数（原 1e-6 过弱）
+    neural:
+      num_epochs: 10
+      batch_size: 64
+      lr: 0.01
+      generator_seed: 42 # DataLoader shuffle 独立种子
+  iterative_search:
+    enabled: true
+    max_iterations: 30
+    sliding_window: 5
+    min_improvement: 0.001
+    r2_threshold: 0.90
+    expand_next_strategy: hybrid
+    top_n_expand_next: 30
+  logging:
+    level: DEBUG
+
+cluster:
+  <<: *defaults
+  device: auto
+  deterministic: false       # GPU 集群追求吞吐，不要求 bitwise 可重复
+  cudnn_benchmark: true      # cudNN auto-tuner 加速卷积/矩阵运算
+  num_threads: 4             # 限制 torch 线程数，避免 CPU-GPU 争抢
+  data:
+    data_path: /home/scc/pb24331924/AILearning/ai4science/data/data.csv
+    focus_path: /home/scc/pb24331924/AILearning/ai4science/data/focus.csv
+    sample_rows: -1
+  expansion:
+    operators: [power, binary, ternary, log, exp, trig]
+    max_features: 500000000  # GPU 显存可支撑更大特征空间
+    max_levels: 3            # 仅单次搜索模式有效；迭代搜索下由 max_iterations 代替
+    max_feature_freq: 3      # 放松频率限制，允许更复杂的组合
+    max_complexity: 25       # 放宽结构复杂度上限
+  sis:
+    enabled: true
+    top_n: 2000              # 更多候选进入拟合
+    epsilon: 0.00000001
+    dim_boost: 1.2
+    collinearity_threshold: 0.95
+  fitting:
+    method: both
+    reg_type: lasso
+    complexity_penalty: 1.0
+    analytical:
+      lambda_reg: 0.0001     # 弱正则化，让更多特征参与竞争
+    neural:
+      num_epochs: 200
+      batch_size: 1024       # GPU 大 batch 并行
+      lr: 0.005
+      generator_seed: 42
+  iterative_search:
+    enabled: true
+    max_iterations: 200      # 更多搜索轮次
+    sliding_window: 8        # 略大的窗口避免早停
+    min_improvement: 0.001
+    r2_threshold: 0.95       # 提高目标 R²
+    expand_next_strategy: hybrid
+    top_n_expand_next: 50    # 更多候选进入下一轮扩展
+  logging:
+    level: INFO

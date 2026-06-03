@@ -1,0 +1,34 @@
+name: ailearning
+channels:
+  - pytorch
+  - conda-forge
+  - defaults
+dependencies:
+  - python=3.12
+  - pip
+  # 深度学习核心 (保持 CPU 版本，如需 GPU 请删除 cpuonly)
+  - pytorch
+  - torchvision
+  - cpuonly
+  # 科学计算与数据处理
+  - numpy
+  - pandas
+  - scipy
+  - scikit-learn
+  - matplotlib
+  - seaborn
+  # 交互式开发
+  - jupyterlab
+  - ipykernel
+  - tqdm
+  # 常用工具
+  - python-dotenv
+  - pyyaml
+  - requests
+  - pydantic
+  - pyarrow
+  # NLP / Transformer 情感分析实验
+  - pip:
+    - transformers
+    - datasets
+    - optuna
